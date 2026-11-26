@@ -1,4 +1,8 @@
-"""Deterministic records for completed and pending facility visits."""
+"""Deterministic records for completed and pending facility visits.
+
+完工记录按饮水点整组划分：12 个饮水点中前 6 个只出现在训练组，随后 3 个只出现在
+校准组，最后 3 个只出现在核验组。待派点位可与历史点共用饮水点，不参与模型拟合。
+"""
 
 from random import Random
 
@@ -10,6 +14,13 @@ SITES = (
     "槐行广场西侧", "钟望绿道岔口", "顺桥服务点", "银湾巷口", "杨街候车廊", "合风公园北门",
     "万菱路志愿站", "桃埂服务角", "左池公交亭", "花栈街角", "迴廊访客台", "渚心广场南门",
 )
+
+# 整组划分：同一饮水点的完工记录只进入一个组别。
+COHORT_SITES = {
+    "训练": SITES[0:6],
+    "校准": SITES[6:9],
+    "核验": SITES[9:12],
+}
 
 
 def _record(sample_id, site, cohort, fixture, outlets, idle_days, hardness, grade, access, priority):
@@ -34,15 +45,17 @@ def demo_rows() -> list[dict]:
     base_fixture = dict(zip(FIXTURES, (0, 7, 16)))
     hardness_steps = dict(zip(HARDNESS_BANDS, (0, 1, 2)))
     for cohort, prefix, count in (("训练", "T", 168), ("校准", "C", 36), ("核验", "V", 36)):
+        sites = COHORT_SITES[cohort]
         for i in range(count):
-            fixture = rng.choice(FIXTURES)
+            # 轮转机型，保证每个机型在各组都有足以支撑分机型校准的样本。
+            fixture = FIXTURES[i % len(FIXTURES)]
             outlets = rng.randint(1, 4)
             days = rng.randint(15, 200)
             hardness = rng.choice(HARDNESS_BANDS)
             grade = rng.choices(GRADES, weights=(1, 3, 5, 4, 3), k=1)[0]
             access = rng.choice(ACCESS_TYPES)
             row = _record(
-                f"QL-{prefix}{i + 1:03d}", rng.choice(SITES), cohort, fixture, outlets,
+                f"QL-{prefix}{i + 1:03d}", rng.choice(sites), cohort, fixture, outlets,
                 days, hardness, grade, access, rng.choice(PRIORITIES),
             )
             minutes = (

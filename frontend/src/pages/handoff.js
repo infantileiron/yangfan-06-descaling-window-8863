@@ -6,6 +6,18 @@ import { auditActions } from '../constants/enums.js';
 import { bindForm, notice } from '../hooks/forms.js';
 import { escapeHtml as e, shortId, timeText } from '../utils/format.js';
 
+const DECISION_CLASS = {
+  '沿用已签发': 'retained',
+  '改排': 'rearranged',
+  '人工估时': 'manual',
+};
+
+function decisionCell(value) {
+  const key = Object.keys(DECISION_CLASS).find(prefix => value.startsWith(prefix));
+  const cls = key ? `decision s-${DECISION_CLASS[key]}` : 'decision';
+  return `<span class="${cls}">${e(value)}</span>`;
+}
+
 export async function handoffPage(profile, account, id) {
   const [runs, reviews, audit] = await Promise.all([api.runs(), api.reviews(), api.audit()]);
   const completed = runs.filter(run => run.status === 'succeeded');
@@ -15,10 +27,16 @@ export async function handoffPage(profile, account, id) {
   const selector = completed.map(item => `<option value="${item.id}" ${item.id === selected?.id ? 'selected' : ''}>${e(item.label)}</option>`).join('');
   const actions = review?.decision === 'approve' ?
     exportButton('/runs/' + run.id + '/handoff.csv', 'handoff.csv', '下载签发清单') : '';
+  const signable = run ? run.result.rows
+    .filter(row => row.shift_offset !== '已完工' && row.reserve !== null)
+    .slice(0, 500) : [];
+  const excluded = run ? run.result.rows.length - signable.length : 0;
   const form = run && account.role === 'reviewer' && !review ? `
     <form id="review-form">
-      <p>选择要交接的样本，再填写复核结论。暂缓可不选样本。</p>
-      ${table(profile.result_columns, run.result.rows.slice(0, 500), undefined, true)}
+      <p>选择要交接的样本，再填写复核结论。暂缓可不选样本。已完工补齐与人工估时点位不进入签发清单。</p>
+      ${table(profile.result_columns, signable, (row, column, value) =>
+        column.key === 'decision' ? decisionCell(value) : e(value), true)}
+      ${excluded ? `<p class="muted">${excluded} 条已完工或待人工估时记录未列入签发表，完整结果可在结果页查看。</p>` : ''}
       ${run.result.rows.length > 500 ? '<p>本页可签审前 500 条结果。完整计算结果可在结果页下载。</p>' : ''}
       <label>决定<select name="decision"><option value="approve">签发</option><option value="hold">暂缓</option></select></label>
       <label>复核说明<textarea name="note" minlength="2" maxlength="1000" required></textarea></label>

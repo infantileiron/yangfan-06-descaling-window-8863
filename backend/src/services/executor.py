@@ -8,9 +8,10 @@ from sqlalchemy import and_, or_, select, update
 from src.business.algorithm import analyze
 from src.business.profile import PROFILE
 from src.config.settings import ARTIFACTS, Session
-from src.constants.workflow import Stage
+from src.constants.workflow import Decision, Stage
 from src.models.base import new_id, utcnow
 from src.models.dataset import Dataset
+from src.models.review import Review
 from src.models.run import Run
 from src.services.audit import record
 from src.services.exports import result_keys
@@ -54,11 +55,45 @@ def verify_result(result):
     for row in result["rows"]:
         if not set(result_keys()).issubset(row) or row["sample_id"] in samples:
             raise ValueError("算法结果包含重复样本或缺少导出列。")
-        if not isinstance(row[chart], (float, int)) or not math.isfinite(row[chart]):
+        # 人工估时点位没有机器预留上界，允许图表字段为空。
+        value = row[chart]
+        if value is not None and (not isinstance(value, (float, int)) or not math.isfinite(value)):
             raise ValueError("算法结果包含无效的图表数值。")
         samples.add(row["sample_id"])
     json.dumps(result, ensure_ascii=False, allow_nan=False)
     return result
+
+
+def _latest_succeeded_result(run_id: str) -> dict | None:
+    """取同数据版本最近一次已签发计算单的结果。
+
+    只有经复核员签发（approve）并勾选的样本才算已签发停用时段；返回结果中这些行
+    带 retained 标记，analyze 会原样沿用其窗口，重算本班时不重复占用分钟。
+    """
+    with Session() as db:
+        current = db.get(Run, run_id)
+        if current is None:
+            return None
+        approved = db.scalar(
+            select(Run)
+            .join(Review, Review.run_id == Run.id)
+            .where(
+                Run.dataset_id == current.dataset_id,
+                Run.status == Stage.SUCCEEDED.value,
+                Run.id != run_id,
+                Review.decision == Decision.APPROVE.value,
+            )
+            .order_by(Review.created_at.desc(), Run.finished_at.desc(), Run.id.desc())
+            .limit(1)
+        )
+        if approved is None or not approved.result:
+            return None
+        review = db.scalar(select(Review).where(Review.run_id == approved.id))
+        signed = set(review.samples if review else [])
+        result = json.loads(json.dumps(approved.result, ensure_ascii=False))
+        for row in result.get("rows", []):
+            row["retained"] = row["sample_id"] in signed
+        return result
 
 
 def execute(job):
@@ -67,7 +102,10 @@ def execute(job):
     result = None
     error = None
     try:
-        result = verify_result(analyze(rows, parameter))
+        # 重算本班时带入同一数据版本上一次成功结果，已签发停用时段照旧保留、
+        # 不重复占用分钟；首次计算或无成功历史时 prior_result 为空。
+        prior_result = _latest_succeeded_result(run_id)
+        result = verify_result(analyze(rows, parameter, prior_result=prior_result))
         artifact = f"{run_id}-{lease}.csv"
         path = ARTIFACTS / artifact
         temporary = path.with_suffix(".tmp")

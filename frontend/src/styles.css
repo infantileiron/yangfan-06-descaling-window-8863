@@ -109,6 +109,14 @@ tbody tr:hover { background: var(--side); }
 }
 .s-succeeded, .s-approve { color: var(--accent-ink); border-color: var(--accent); }
 .s-failed, .s-hold { color: var(--error); }
+.decision {
+  display: inline-flex; align-items: center; padding: .18rem .42rem;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  white-space: nowrap; font-size: .82rem; color: var(--ink); background: var(--paper);
+}
+.s-retained { color: var(--accent-ink); border-color: var(--accent); background: var(--side); }
+.s-rearranged { color: var(--ink); }
+.s-manual { color: var(--error); border-color: var(--error); }
 .empty, .review-record {
   padding: 1.35rem; margin: .75rem 0; background: var(--paper); border: 1px solid var(--line);
   border-inline-start: 4px solid var(--accent);
